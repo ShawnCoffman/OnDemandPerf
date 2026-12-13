@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.8.1 (unreleased)
+
+- Preserve unrelated files during history retention. Keep completed reports accessible when Latest files or logs are locked.
+- Resolve the destination volume before disk tests and exclude unreliable disk samples from headline scores.
+- Reset RAM destinations between passes, alternate write patterns and verify every byte on reads. Compare `memory-v5`
+  only with the same profile. CPU and disk profiles are unchanged.
+- Reserve time for later stages and record allocations in `stageBudgetSeconds`. Hardware tests account for power-saving validity.
+- Keep the panel and tray tied to the current report. Fit the four actions and a readable results area on short screens.
+
 ## 0.8.0 (unreleased) — support-test changes and review fixes
 
 Result schema 2.2 (additive, see `docs/schema.md`). Profiles `deflate-v4`, `memory-v4`, `dependent-access-v2`: CPU and RAM

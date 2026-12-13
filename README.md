@@ -31,7 +31,9 @@ while a test runs.
   a tray notification reports the outcome (including failures and timeouts) if the panel is hidden when the test finishes.
 - **Cancel** requests a graceful stop; an unresponsive worker is terminated after a deadline. **Exit** cancels active work.
   If the tray itself ends unexpectedly (crash, Task Manager, sign-out), Windows ends its worker too (job object).
-- The panel distinguishes completed, incomplete, cancelled and failed tests. Open Results is disabled during a run.
+- The panel distinguishes completed, incomplete, cancelled and failed tests. Open Results and
+  Copy Summary stay disabled during a run and after a failure that produced no report. The panel uses tighter spacing
+  on short screens and scrolls below 440 logical pixels.
 - `OnDemandPerf.exe /show` opens the panel immediately without starting a test; if a tray is already running, it raises that
   tray's panel. Launching without arguments stays quiet. The tray is single-instance per Windows session.
 - The top of the panel identifies the machine: system make/model and BIOS, CPU (cores, threads, base clock), RAM (size, DDR
@@ -65,10 +67,18 @@ Default location: `%LOCALAPPDATA%\OnDemandPerf`.
 - `Results/`: up to 50 historical JSON/text pairs
 - `OnDemandPerf.log`: rotates at 2 MiB, retaining one backup
 
+The history pair is the primary result. If a Latest file is locked, the worker warns and keeps the new history pair.
+If the second replacement fails, the worker attempts to restore the previous text file. Cleanup only considers
+matching OnDemand Perf report pairs and always keeps the current run.
+
 Reports include the computer name, Windows version, the hardware identity above and the names of the five busiest processes
 in the two seconds before the test. They are written only to this folder:
 nothing is uploaded and the app makes no network connections. Serial numbers are deliberately not collected. Field-level
 detail is in [docs/schema.md](docs/schema.md).
+
+The disk test resolves junctions and mounted folders before identifying the drive and checking free space.
+The destination must resolve to a local fixed volume with a drive letter. A full run reserves 16 seconds for RAM
+and 12 seconds for disk while scheduling CPU, then 12 seconds for disk while scheduling RAM.
 
 ## Command line
 
@@ -108,6 +118,7 @@ new path. Neither building nor the tests register startup.
 ```powershell
 pwsh -File scripts/Build.ps1                 # add -SelfSign for a locally signed build
 pwsh -File scripts/Test-Unit.ps1             # fast logic tests, no hardware, no packages
+dotnet run --project tests/OnDemandPerf.LayoutTests -c Release  # panel fit and failure recovery
 pwsh -File scripts/Test-Smoke.ps1            # real CPU workload, cancellation, overlap, tray startup
 pwsh -File scripts/Test-FullAnalysis.ps1     # real CPU/RAM/disk run, write caps, cancellation, cleanup
 ```

@@ -27,8 +27,9 @@ internal sealed class TrayContext : ApplicationContext
         };
         var run = menu.Items.Add("Run Perf Test", null, async (_, _) => { ShowWindow(fromTrayIcon: true); await window.RunAsync(); });
         menu.Items.Add("Show Status", null, (_, _) => ShowWindow(fromTrayIcon: true));
-        menu.Items.Add("Open Results", null, (_, _) => OpenResults(true));
-        menu.Items.Add("Open Results Folder", null, (_, _) => OpenResults(false));
+        var open = menu.Items.Add("Open Results", null, (_, _) => window.OpenShownResults());
+        open.Enabled = window.CanOpenResults;
+        menu.Items.Add("Open Results Folder", null, (_, _) => Open(ResultStore.DefaultDirectory));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Exit", null, async (_, _) => { menu.Enabled = false; await window.StopAsync(); ExitThread(); });
         icon = new NotifyIcon { Icon = trayIcon, Text = "OnDemand Perf — ready", ContextMenuStrip = menu, Visible = true };
@@ -41,15 +42,13 @@ internal sealed class TrayContext : ApplicationContext
         window.StateChanged += (_, _) =>
         {
             run.Enabled = !window.IsRunning;
+            open.Enabled = window.CanOpenResults;
             var text = "OnDemand Perf — " + window.StatusText;
             icon.Text = text.Length > 63 ? text[..63] : text;
         };
     }
 
     internal void ShowWindow(bool fromTrayIcon) => window.ShowNearTray(fromTrayIcon);
-
-    internal static void OpenResults(bool latest) =>
-        Open(latest ? Path.Combine(ResultStore.DefaultDirectory, "Latest.txt") : ResultStore.DefaultDirectory);
 
     /// <summary>Opens a text report or the results folder; a missing report means no run has saved one yet.</summary>
     internal static void Open(string path)

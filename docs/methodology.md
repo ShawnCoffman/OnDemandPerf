@@ -6,7 +6,7 @@ overall score, or a diagnosis. Compare results only when the benchmark version *
 parameters (durations, pass counts, sizes, seeds); it cannot see logic changes, so a change to a dataset or algorithm still
 needs a new version name. The runtime version, power state and hardware configuration are part of the comparison context.
 
-Current profiles: `deflate-v4`, `memory-v4` (includes `dependent-access-v2`), `disk-qd1-v3`. The v4/v2 profiles steer
+Current profiles: `deflate-v4`, `memory-v5` (includes `dependent-access-v2`), `disk-qd1-v3`. These CPU and memory profiles steer
 single-worker measurements to the fastest cores and fix the RAM buffer size, so they are not comparable with earlier versions.
 A disk run with `reducedForFreeSpace` is not comparable with full-size disk runs.
 
@@ -50,7 +50,7 @@ hardware stability test).
   `Cancelled`, never a partial aggregate for the unfinished stage) and produces a Cancelled run.
 - The result depends on the runtime's Deflate implementation, so the .NET version matters.
 
-## RAM (`memory-v4`)
+## RAM (`memory-v5`)
 
 Two fixed 256 MiB buffers (512 MiB in all). Earlier profiles shrank them to as little as 32 MiB on machines short of memory,
 where they could fit in a large CPU cache and make the slowest machines look fastest; 256 MiB is at least twice the largest
@@ -59,7 +59,9 @@ paging) and is skipped with a finding otherwise. Pages are touched before timing
 stage.
 
 - **Single worker**: copy, read and write, each with one untimed warmup and three 0.9 s passes. Copy and write use managed spans;
-  read is a vector OR reduction over every byte whose result is checked. Copy/write contents are verified outside timing.
+  reads compare every byte with the expected value. Before each timed copy or write pass the destination is cleared
+  after warmup. Writes alternate between two patterns. Copy/write contents are verified outside timing. This changes
+  the read workload, so compare memory-v5 results only with other memory-v5 runs.
   A single thread cannot saturate the memory system, so this profile is largely insensitive to channel count. The worker is
   steered to the fastest cores and its placement recorded, as for the CPU single-thread stage.
 - **Multithread** (new in v3): `min(logical processors, 8)` dedicated workers each stream their own 4 KiB-aligned slice of the

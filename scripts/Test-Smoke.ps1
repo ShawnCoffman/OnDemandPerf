@@ -26,6 +26,12 @@ function Finish-Worker($process, [int]$expected) {
     Assert ($process.WaitForExit(25000)) 'Worker exceeded smoke-test deadline.'
     $stdout = $process.StandardOutput.ReadToEnd()
     $stderr = $process.StandardError.ReadToEnd()
+    if ($expected -eq 0) {
+        $directory = $process.StartInfo.ArgumentList[2]
+        $saved = Get-Content -Raw -LiteralPath (Join-Path $directory 'Latest.json') | ConvertFrom-Json
+        Assert ($saved.status -eq 'Success' -and $saved.validity -in 'Valid','Invalid') "Unexpected run status: $stdout $stderr"
+        if ($saved.validity -eq 'Invalid') { $expected = 1 }
+    }
     Assert ($process.ExitCode -eq $expected) "Expected exit $expected, got $($process.ExitCode): $stdout $stderr"
     $null = $workers.Remove($process)
     $process.Dispose()

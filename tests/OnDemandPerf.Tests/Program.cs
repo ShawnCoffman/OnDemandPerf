@@ -148,7 +148,62 @@ Test("JSON keeps the camelCase names the PowerShell scripts read", () =>
         Check(json.Contains(name), name + " missing");
 });
 
+Test("RAM verifies cleared bits, copies and alternating writes", () =>
+{
+    byte[] source = Enumerable.Repeat((byte)0x5A, 4096).ToArray(), output = new byte[source.Length];
+    MemoryBenchmark.Perform("Copy", source.AsSpan(), output.AsSpan(), default);
+    Check(output.SequenceEqual(source), "copy");
+    MemoryBenchmark.Perform("Write", source.AsSpan(), output.AsSpan(), default, 0x3C);
+    Check(output.All(b => b == 0x3C), "write pattern");
+    source[17] = 0;
+    try { MemoryBenchmark.Perform("Read", source.AsSpan(), output.AsSpan(), default); }
+    catch (InvalidDataException) { return; }
+    throw new InvalidOperationException("missed corrupt byte");
+});
+Test("Disk scores exclude insufficient and unverified measurements", () =>
+{
+    var r = Sample();
+    var measurements = r.Disk!.Measurements;
+    measurements[0] = measurements[0] with { Status = "InsufficientSample" };
+    measurements[1] = measurements[1] with { Verified = false };
+    var summary = string.Join(" ", ResultSummary.TicketSummary(r));
+    Check(summary.Contains("Disk sequential read not completed") && summary.Contains("Disk 4K random read not completed"), summary);
+    Check(ResultSummary.DiskCard(r).State != "success", "card");
+});
+Test("Slow stages preserve time for subsequent tests", () =>
+{
+    TimeSpan S(int seconds) => TimeSpan.FromSeconds(seconds);
+    Check(StageBudget.Allocate("CPU", true, S(45)) == S(17), "RAM and disk reserve");
+    Check(StageBudget.Allocate("RAM", true, S(30)) == S(18), "disk reserve");
+    Check(StageBudget.Allocate("RAM", false, S(30)) == S(21), "standalone");
+    Check(StageBudget.Allocate("Disk", true, S(-1)) == TimeSpan.Zero, "expired");
+});
+
 // ---- persistence ----
+Test("Locked Latest files and log leave history usable and Latest consistent", () =>
+{
+    var dir = Directory.CreateTempSubdirectory("odp-lock-");
+    try
+    {
+        var warnings = new List<string>();
+        var store = new ResultStore(dir.FullName) { OnWarning = warnings.Add };
+        var original = store.Save(Sample());
+        var json = Path.Combine(dir.FullName, "Latest.json");
+        var text = Path.Combine(dir.FullName, "Latest.txt");
+        foreach (var path in new[] { json, text })
+        {
+            using var held = File.OpenRead(path);
+            string saved = store.Save(new AnalysisResult { Status = "Cancelled" });
+            Check(ResultStore.Load(saved).Status == "Cancelled", "history");
+            Check(File.ReadAllText(json) == File.ReadAllText(original) &&
+                File.ReadAllText(text) == File.ReadAllText(ResultStore.TextReportPath(original)), "pair inconsistent");
+        }
+        using var log = File.Create(Path.Combine(dir.FullName, "OnDemandPerf.log"));
+        store.Log("locked");
+        Check(warnings.Count == 3, "warnings");
+    }
+    finally { dir.Delete(true); }
+});
 Test("ResultStore keeps 50 history pairs, returns the saved path, and can write compact JSON", () =>
 {
     string dir = Path.Combine(Path.GetTempPath(), "odp-store-" + Guid.NewGuid().ToString("N"));
@@ -164,6 +219,22 @@ Test("ResultStore keeps 50 history pairs, returns the saved path, and can write 
         string compact = new ResultStore(dir, compact: true).Save(new AnalysisResult { Timestamp = DateTimeOffset.Now.AddMinutes(5) }); // newest, so pruning keeps it
         Check(!File.ReadAllText(compact).Contains('\n'), "compact JSON is one line");
         Check(ResultStore.Load(compact).Status == "Success", "compact JSON loads");
+        string history = Path.Combine(dir, "Results");
+        string fake = "2000-01-01_000000_000_" + Guid.NewGuid().ToString("N");
+        string[] unrelated = ["000-personal.txt", "000-personal.json", fake + ".txt", fake + ".json"];
+        foreach (string path in unrelated) File.WriteAllText(Path.Combine(history, path), "{}");
+        string backdated = store.Save(new AnalysisResult { Timestamp = DateTimeOffset.UnixEpoch });
+        Check(File.Exists(backdated) && File.Exists(ResultStore.TextReportPath(backdated)), "current report pruned");
+        Check(unrelated.All(path => File.Exists(Path.Combine(history, path))), "deleted unrelated files");
+        var warnings = new List<string>();
+        using (File.OpenRead(ResultStore.TextReportPath(backdated)))
+        {
+            string saved = new ResultStore(dir) { OnWarning = warnings.Add }.Save(new AnalysisResult());
+            Check(File.Exists(saved) && File.Exists(backdated), "locked pruning lost a report");
+            Check(warnings.Any(w => w.StartsWith("History cleanup")), "no pruning warning");
+        }
+        store.Save(new AnalysisResult());
+        Check(!File.Exists(backdated) && !File.Exists(ResultStore.TextReportPath(backdated)), "pruning did not recover");
     }
     finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
 });

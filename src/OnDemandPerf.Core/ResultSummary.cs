@@ -47,11 +47,14 @@ public static class ResultSummary
         return new("partial", "—", memory.Status == "Success" ? "Not completed" : memory.Status);
     }
 
+    private static DiskMeasurement? Score(DiskResult? disk, string operation) =>
+        disk?.Measurements.FirstOrDefault(m => m.Operation == operation && m.Status == "Success" && m.Verified);
+
     public static CardValue DiskCard(AnalysisResult result)
     {
         if (result.Disk is not { } disk) return new("waiting", "—", "Not completed");
         // Small random reads at queue depth 1 are what opening apps and files feels like; sequential speed stays in the report.
-        var random = disk.Measurements.FirstOrDefault(m => m.Operation == "RandomRead" && m.Status == "Success");
+        var random = Score(result.Disk, "RandomRead");
         if (disk.Status == "Success" && random is not null)
             return new("success", random.Iops.ToString("N0", CultureInfo.CurrentCulture), "4K random · IOPS");
         return new("partial", "—", disk.Status == "Success" ? "Not completed" : disk.Status);
@@ -77,8 +80,8 @@ public static class ResultSummary
         string N(double? value, string format, string unit) => value is { } v ? v.ToString(format, c) + unit : "not completed";
         var device = result.Device;
         var environment = result.Environment;
-        var randomRead = result.Disk?.Measurements.FirstOrDefault(m => m.Operation == "RandomRead" && m.Status == "Success");
-        var sequentialRead = result.Disk?.Measurements.FirstOrDefault(m => m.Operation == "SequentialRead");
+        var randomRead = Score(result.Disk, "RandomRead");
+        var sequentialRead = Score(result.Disk, "SequentialRead");
         var lines = new List<string>
         {
             string.Join(" · ", new[] { "OnDemand Perf " + result.ApplicationVersion, result.Timestamp.ToString("yyyy-MM-dd HH:mm", c), device?.ComputerName }
@@ -142,7 +145,7 @@ public static class ResultSummary
                     "SequentialWrite" => "sequential write", "SequentialRead" => "sequential read",
                     "RandomRead" => "random read", "RandomWrite" => "random write", _ => "measurement"
                 };
-                string note = m.Status == "Success" ? "" : $" ({m.Status})";
+                string note = m.Status == "Success" ? (m.Verified ? "" : " (unverified)") : $" ({m.Status})";
                 if (m.ShortBurst) note += " · short burst";
                 if (m.Operation == "RandomRead")
                     lines.Add($"Disk random read: {m.Iops.ToString("N0", CultureInfo.CurrentCulture)} IOPS · p95 {m.P95LatencyMs.ToString("F3", CultureInfo.CurrentCulture)} ms{note}");
