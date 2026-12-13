@@ -5,10 +5,11 @@ namespace OnDemandPerf;
 
 internal sealed class TestWindow : Form
 {
-    private readonly Button run = new PerfButton { Text = "Run Perf Test", Primary = true, Width = 116 };
-    private readonly Button cancel = new PerfButton { Text = "Cancel", Width = 72, Enabled = false };
-    private readonly Button results = new PerfButton { Text = "Open Results", Width = 112 };
-    private readonly Button copy = new PerfButton { Text = "Copy Summary", Width = 112, AccessibleDescription = "Copies a short summary for a support ticket" };
+    private readonly Button run = new PerfButton { Text = "Run Perf Test", Primary = true };
+    private readonly Button cancel = new PerfButton { Text = "Cancel", Enabled = false };
+    private readonly Button results = new PerfButton { Text = "Open Results" };
+    private readonly Button copy = new PerfButton { Text = "Copy Summary", AccessibleDescription = "Copies a short summary for a support ticket" };
+    private readonly TableLayoutPanel layout = new() { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 11 };
     private readonly Label status = new() { Text = "Ready to test", Dock = DockStyle.Fill, AutoEllipsis = true };
     private readonly Label elapsed = new() { Text = "CPU, RAM and disk · about 50 seconds", Dock = DockStyle.Fill };
     private readonly SegmentedActivity progress = new() { Dock = DockStyle.Fill };
@@ -50,9 +51,13 @@ internal sealed class TestWindow : Form
     /// </summary>
     internal event EventHandler<string>? RunCompleted;
 
-    public TestWindow()
+    internal bool CanOpenResults => results.Enabled;
+    private readonly string workerPath;
+    public TestWindow(string? workerExecutable = null)
     {
+        workerPath = workerExecutable ?? Path.Combine(AppContext.BaseDirectory, "worker", "OnDemandPerf.Worker.exe");
         Text = "OnDemand Perf";
+        AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
         Font = new Font("Segoe UI", 9);
         ClientSize = new Size(480, 590);
@@ -65,13 +70,9 @@ internal sealed class TestWindow : Form
         ForeColor = PerfTheme.Text;
         Padding = new Padding(18);
         Icon = PerfTheme.LoadIcon();
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 11 };
-        foreach (var height in new[] { 42, 112, 112, 48, 24, 8, 28 })
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, height));
-        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 12));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
+        for (int row = 0; row < layout.RowCount; row++)
+            layout.RowStyles.Add(row == 7 ? new RowStyle(SizeType.Percent, 100) : new RowStyle(SizeType.Absolute));
+        SizeRows(590);
         var header = new Panel { Dock = DockStyle.Fill };
         var title = new Label
         {
@@ -93,8 +94,13 @@ internal sealed class TestWindow : Form
             card.Margin = new Padding(3, 0, 3, 0);
             cards.Controls.Add(card);
         }
-        var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Margin = Padding.Empty };
-        buttons.Controls.AddRange([run, cancel, results, copy]);
+        var buttons = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 1, Margin = Padding.Empty };
+        foreach (var (button, percent) in new[] { (run, 27), (cancel, 17), (results, 27), (copy, 29) })
+        {
+            buttons.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, percent));
+            button.Dock = DockStyle.Fill;
+            buttons.Controls.Add(button);
+        }
         status.Font = new Font("Segoe UI", 11, FontStyle.Bold);
         status.TextAlign = ContentAlignment.MiddleLeft;
         elapsed.ForeColor = PerfTheme.Muted;
@@ -185,7 +191,7 @@ internal sealed class TestWindow : Form
         DeviceInfo? device = null;
         try { device = await Task.Run(() => SystemInventory.Collect([], DiskBenchmark.DefaultDirectory)); }
         catch (Exception ex) { Append("Hardware details unavailable: " + ex.Message); }
-        if (!IsDisposed) ShowSystem(device);
+        if (!IsDisposed && lastResult is null) ShowSystem(device);
     }
 
     protected override void OnVisibleChanged(EventArgs e)
@@ -220,16 +226,35 @@ internal sealed class TestWindow : Form
     private void PlaceNearTray()
     {
         var area = (placementScreen ?? Screen.FromControl(this)).WorkingArea;
+        PlaceInArea(area);
+    }
+
+    internal void PlaceInArea(Rectangle area)
+    {
         int margin = LogicalToDeviceUnits(12);
         var (height, scrollHeight) = PanelFit.Compute(preferredHeight, LogicalToDeviceUnits(MinimumPanelHeight), area.Height - margin * 2);
+        SuspendLayout();
         Height = height;
+        SizeRows((int)(height * 96d / DeviceDpi));
         AutoScrollMinSize = new Size(0, scrollHeight); // setting this switches AutoScroll on, so AutoScroll is set after it
         AutoScroll = scrollHeight > 0;
+        ResumeLayout(true);
         Location = new Point(Math.Max(area.Left, area.Right - Width - margin), Math.Max(area.Top, area.Bottom - Height - margin));
     }
 
     /// <summary>Every fixed row plus a few lines of activity; below this the layout would overlap.</summary>
-    private const int MinimumPanelHeight = 520;
+    private const int MinimumPanelHeight = 440;
+
+    private void SizeRows(int logicalHeight)
+    {
+        bool compact = logicalHeight < 565;
+        bool shortPanel = logicalHeight < 485;
+        Padding = new Padding(LogicalToDeviceUnits(compact ? 9 : 18));
+        int[] heights = [compact ? 38 : 42, 112, 112, compact ? 34 : 48, 24, 8,
+            shortPanel ? 0 : 28, 0, compact ? 6 : 12, 42, compact ? 0 : 22];
+        for (int i = 0; i < heights.Length; i++)
+            if (i != 7) layout.RowStyles[i].Height = LogicalToDeviceUnits(heights[i]);
+    }
 
     internal Task RunAsync()
     {
@@ -243,6 +268,9 @@ internal sealed class TestWindow : Form
         IsRunning = true;
         cancelling = false;
         reportPath = null;
+        lastResult = null;
+        lastReportText = null;
+        ShowAlerts([], false);
         outcome = null;
         run.Enabled = results.Enabled = copy.Enabled = false;
         cancel.Enabled = true;
@@ -256,7 +284,7 @@ internal sealed class TestWindow : Form
         Task readers = Task.CompletedTask;
         try
         {
-            var start = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "worker", "OnDemandPerf.Worker.exe"))
+            var start = new ProcessStartInfo(workerPath)
             {
                 UseShellExecute = false, CreateNoWindow = true,
                 RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true,
@@ -311,14 +339,14 @@ internal sealed class TestWindow : Form
             try { await readers; } catch (Exception) { }
             worker?.Dispose(); worker = null;
             clock.Stop(); timer.Stop();
-            elapsed.Text = $"{clock.Elapsed.TotalSeconds:F0}s elapsed · {DateTime.Now:t}";
+            if (lastResult is null) elapsed.Text = $"{clock.Elapsed.TotalSeconds:F0}s elapsed · {DateTime.Now:t}";
             progress.Style = ProgressBarStyle.Continuous;
             progress.Value = 0;
             if (activeCard is not null) { activeCard.UpdateState("partial", "—", cancelling ? "Cancelled" : "Incomplete"); activeCard = null; }
             IsRunning = false;
             run.Enabled = true; cancel.Enabled = false;
-            copy.Enabled = lastResult is not null || File.Exists(LatestJson);
-            results.Enabled = File.Exists(ShownReportText);
+            copy.Enabled = lastResult is not null;
+            results.Enabled = lastResult is not null && File.Exists(ShownReportText);
             StateChanged?.Invoke(this, EventArgs.Empty);
             // A user who cancelled (or chose Exit) already knows; everyone else hears about every outcome, not just success.
             if (!cancelling) RunCompleted?.Invoke(this, outcome ?? status.Text);
@@ -328,13 +356,13 @@ internal sealed class TestWindow : Form
     private static string LatestJson => Path.Combine(ResultStore.DefaultDirectory, "Latest.json");
     private static string LatestText => Path.Combine(ResultStore.DefaultDirectory, "Latest.txt");
 
-    /// <summary>
-    /// The report for the run the panel shows, matching Copy Summary. Before the first run, or once history pruning has removed
-    /// that run's file, it is Latest.txt.
-    /// </summary>
-    private string ShownReportText => lastReportText is { } shown && File.Exists(shown) ? shown : LatestText;
+    private string ShownReportText => lastReportText ?? LatestText;
 
-    private void OpenShownResults() => TrayContext.Open(ShownReportText);
+    internal void OpenShownResults()
+    {
+        if (File.Exists(ShownReportText)) TrayContext.Open(ShownReportText);
+        else { results.Enabled = false; Append("This report is no longer in history."); }
+    }
 
     /// <summary>Puts the ticket summary on the clipboard and confirms on the button itself, leaving the headline alone.</summary>
     private void CopySummary()
@@ -355,10 +383,11 @@ internal sealed class TestWindow : Form
         reset.Start();
     }
 
-    private void ShowResult(AnalysisResult report)
+    internal void ShowResult(AnalysisResult report)
     {
         activeCard = null;
         lastResult = report;
+        elapsed.Text = $"{report.DurationSeconds:F1}s elapsed · Started {report.Timestamp.LocalDateTime:t}";
         if (report.Device is not null) ShowSystem(report.Device);
         // After a run the findings (power, background load, memory, disk space, restarts, hardware hints) replace the hints.
         if (report.Findings.Count > 0) ShowAlerts(ResultSummary.FindingLines(report), report.Validity == "Invalid");

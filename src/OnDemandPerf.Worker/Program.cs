@@ -49,7 +49,7 @@ internal static class Program
 
     private static int Run(string mode, string directory, string diskDirectory, bool compact)
     {
-        var store = new ResultStore(directory, compact);
+        var store = new ResultStore(directory, compact) { OnWarning = message => Console.Error.WriteLine("Warning: " + message) };
         var result = new AnalysisResult();
         var timer = Stopwatch.StartNew();
         // User cancellation and the work deadline are kept apart so a slow machine is never reported as "cancelled".
@@ -80,37 +80,39 @@ internal static class Program
                 result.Warnings.Add("Process power throttling: " + result.Environment.ProcessPowerThrottling);
             EnvironmentCollector.Collect(result.Environment, result.Warnings, cancellation.Token);
             cancellation.Token.ThrowIfCancellationRequested();
-            void Stage(string name, Action action)
+            void Stage(string name, Action<TimeSpan> action)
             {
                 userCancel.Token.ThrowIfCancellationRequested();
-                if (Available() <= TimeSpan.Zero)
+                var allocated = StageBudget.Allocate(name, mode == "/run", Available());
+                result.StageBudgetSeconds[name] = allocated.TotalSeconds;
+                if (allocated <= TimeSpan.Zero)
                 {
                     result.Status = "Partial";
-                    result.Errors.Add($"{name}: not started; the run reached its {WorkDeadline.TotalSeconds:F0}-second work deadline.");
+                    result.Errors.Add($"{name}: not started; no time left in this stage’s budget.");
                     return;
                 }
                 activity.Stage = name;
                 Console.WriteLine("##stage " + name); // structured marker; the tray must not infer stages from prose
                 store.Log($"INFO {name} stage started");
-                try { action(); }
+                try { action(allocated); }
                 catch (OperationCanceledException) { throw; }
                 catch (Exception ex) { result.Status = "Partial"; result.Errors.Add($"{name}: {ex.Message}"); }
                 store.Log($"INFO {name} stage finished");
             }
             if (mode is "/cpu" or "/run")
             {
-                Stage("CPU", () => result.Cpu = CpuBenchmark.Run(userCancel.Token, Console.WriteLine, Available()));
+                Stage("CPU", allocated => result.Cpu = CpuBenchmark.Run(userCancel.Token, Console.WriteLine, allocated));
                 if (result.Cpu is { Status: not "Success" }) { result.Status = "Partial"; result.Errors.Add("CPU: " + result.Cpu.Status); }
             }
             if (mode is "/memory" or "/run")
             {
-                Stage("RAM", () => result.Memory = MemoryBenchmark.Run(userCancel.Token, Console.WriteLine, Available()));
+                Stage("RAM", allocated => result.Memory = MemoryBenchmark.Run(userCancel.Token, Console.WriteLine, allocated));
                 GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: false);
                 if (result.Memory is { Status: not "Success" }) { result.Status = "Partial"; result.Errors.Add("RAM: " + result.Memory.Status); }
             }
             if (mode is "/disk" or "/run")
             {
-                Stage("Disk", () => result.Disk = DiskBenchmark.Run(diskDirectory, userCancel.Token, Console.WriteLine, Available()));
+                Stage("Disk", allocated => result.Disk = DiskBenchmark.Run(diskDirectory, userCancel.Token, Console.WriteLine, allocated, result.Device?.TestDrive?.Volume));
                 if (result.Disk is { Status: not "Success" }) { result.Status = "Partial"; result.Errors.Add("Disk: " + result.Disk.Status); }
             }
             userCancel.Token.ThrowIfCancellationRequested();
@@ -129,6 +131,7 @@ internal static class Program
         timer.Stop();
         result.DurationSeconds = timer.Elapsed.TotalSeconds;
         string reportPath = store.Save(result);
+        Console.WriteLine("##report " + reportPath);
         foreach (var warning in result.Warnings) store.Log("WARN " + warning);
         if (result.Memory is { } memory)
             foreach (var note in memory.Notes) store.Log($"INFO RAM ({memory.Status}): {note}");
@@ -139,7 +142,6 @@ internal static class Program
         }
         store.Log($"INFO Run {result.RunId} finished: {result.Status}, {result.Validity}; {string.Join("; ", result.Errors)}");
         // The tray reads exactly this file instead of guessing from Latest.json and timestamps.
-        Console.WriteLine("##report " + reportPath);
         Console.WriteLine($"{ResultSummary.Headline(result)}. Results: {directory}");
         return result.Status == "Success" && result.Validity == "Valid" ? 0 : 1;
     }

@@ -8,6 +8,10 @@ The typed model is `OnDemandPerf.Core.AnalysisResult`; the tray reads results th
 
 `schemaVersion`, `applicationVersion` (from `Directory.Build.props`), `runId`, `timestamp`, `durationSeconds`, `status`
 (`Success`, `Partial`, `Cancelled`, `Failed`), `validity` (`Valid`, `Invalid`), `findings`, `device`, `environment`, `cpu`, `memory`, `disk`, `activity`, `warnings`, `errors`.
+Since 0.8.1, `stageBudgetSeconds` records the time allocated to each requested stage (`CPU`, `RAM`, `Disk`) when
+the worker reaches it. Zero means the stage had no time left. Actual durations remain on the stage objects.
+The current RAM profile is `memory-v5` with full byte comparison on reads.
+
 A stage that did not run is `null`. A successful run can carry warnings.
 
 ## Stage fields worth knowing

@@ -19,9 +19,8 @@ internal static class StorageIdentity
     internal static DriveIdentity Collect(string directory, List<string> warnings)
     {
         var identity = new DriveIdentity();
-        string root = Path.GetPathRoot(Path.GetFullPath(directory)) ?? "";
-        if (root.Length < 2 || root[1] != ':') throw new NotSupportedException("The test path is not on a local drive letter.");
-        identity.Volume = root[..2] + "\\";
+        var root = TestVolume.Resolve(directory).Drive.Name;
+        identity.Volume = root;
 
         using var volume = Open(@"\\.\" + root[..2]);
         SafeFileHandle? disk = null;

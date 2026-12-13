@@ -6,6 +6,7 @@ public sealed class AnalysisResult
     public string ApplicationVersion { get; init; } = AppInfo.Version;
     public string RunId { get; init; } = Guid.NewGuid().ToString("N");
     public DateTimeOffset Timestamp { get; init; } = DateTimeOffset.Now;
+    public Dictionary<string, double> StageBudgetSeconds { get; init; } = [];
     public double DurationSeconds { get; set; }
     public string Status { get; set; } = "Success";
     /// <summary>

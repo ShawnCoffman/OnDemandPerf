@@ -24,6 +24,12 @@ function Finish($process, [int]$expected) {
         if (-not $process.WaitForExit(60000)) { $process.Kill($true); throw 'Worker exceeded 60 seconds.' }
         $stdout = $process.StandardOutput.ReadToEnd()
         $stderr = $process.StandardError.ReadToEnd()
+        if ($expected -eq 0) {
+            $directory = $process.StartInfo.ArgumentList[2]
+            $saved = Get-Content -Raw -LiteralPath (Join-Path $directory 'Latest.json') | ConvertFrom-Json
+            Assert ($saved.status -eq 'Success' -and $saved.validity -in 'Valid','Invalid') "Unexpected run status: $stdout $stderr"
+            if ($saved.validity -eq 'Invalid') { $expected = 1 }
+        }
         Assert ($process.ExitCode -eq $expected) "Unexpected exit $($process.ExitCode): $stdout $stderr"
     } finally { $process.Dispose() }
 }
@@ -41,11 +47,13 @@ function Check-Cleanup {
 }
 Finish (Start-Worker '/run' 'complete') 0
 $report = Get-Content -Raw (Join-Path $testRoot 'complete\Latest.json') | ConvertFrom-Json
+Assert ($report.stageBudgetSeconds.CPU -gt 0 -and $report.stageBudgetSeconds.RAM -gt 0 -and $report.stageBudgetSeconds.Disk -gt 0) 'Missing allocated budgets.'
+Assert ($report.device.testDrive.volume -eq $report.disk.volume) 'Inventory and benchmark volume differ.'
 Assert ($report.durationSeconds -lt 60) 'Full analysis exceeded target.'
 Assert ($report.schemaVersion -eq '2.2') 'Wrong result schema.'
 Assert ($report.device.hardware -and $report.device.testDrive.busType) 'Hardware identity (SMBIOS / test drive) missing from the report.'
 Assert ($report.cpu.benchmarkVersion -eq 'deflate-v4') 'Wrong CPU profile.'
-Assert ($report.memory.benchmarkVersion -eq 'memory-v4') 'Wrong memory profile.'
+Assert ($report.memory.benchmarkVersion -eq 'memory-v5') 'Wrong memory profile.'
 Assert ($report.disk.benchmarkVersion -eq 'disk-qd1-v3') 'Wrong disk profile.'
 foreach ($stage in @($report.cpu, $report.memory, $report.disk)) { Assert ($stage.profileHash -match '^[0-9a-f]{8}$') 'Missing profile fingerprint.' }
 Assert ($report.activity.samples.Count -gt 10) 'Missing activity timeline.'

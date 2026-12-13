@@ -34,7 +34,7 @@ public static class DiskBenchmark
 
     /// <param name="token">User cancellation only; time limits come from the budget and <paramref name="available"/>.</param>
     /// <param name="available">Time left in the run for this stage; the stage stops at this or its own budget, whichever is sooner.</param>
-    public static DiskResult Run(string directory, CancellationToken token, Action<string> progress, TimeSpan? available = null)
+    public static DiskResult Run(string directory, CancellationToken token, Action<string> progress, TimeSpan? available = null, string? expectedVolume = null)
     {
         var result = new DiskResult { TargetDirectory = Path.GetFullPath(directory) };
         var total = Stopwatch.StartNew();
@@ -45,9 +45,10 @@ public static class DiskBenchmark
         bool owned = false;
         try
         {
-            DriveInfo drive;
-            try { drive = new DriveInfo(Path.GetPathRoot(result.TargetDirectory)!); }
-            catch (ArgumentException) { throw new NotSupportedException("Only local fixed volumes are supported (network and UNC paths are not)."); }
+            var target = TestVolume.Resolve(result.TargetDirectory);
+            var drive = target.Drive;
+            if (expectedVolume is not null && !drive.Name.Equals(expectedVolume, StringComparison.OrdinalIgnoreCase))
+                throw new IOException("The test volume changed since inventory. Run the test again.");
             result.Volume = drive.Name; result.FileSystem = drive.DriveFormat; result.FreeBytesBefore = drive.AvailableFreeSpace;
             if (drive.DriveType != DriveType.Fixed) throw new NotSupportedException("Only local fixed volumes are supported.");
             const int block = BlockBytes;
@@ -68,8 +69,11 @@ public static class DiskBenchmark
             if (Path.GetFullPath(directory).Equals(Path.GetFullPath(DefaultDirectory), StringComparison.OrdinalIgnoreCase) &&
                 !drive.Name.Equals(Path.GetPathRoot(Environment.SystemDirectory), StringComparison.OrdinalIgnoreCase))
                 throw new NotSupportedException("Default test folder is not on the Windows volume; specify /diskpath explicitly.");
-            Directory.CreateDirectory(result.TargetDirectory);
-            path = Path.Combine(result.TargetDirectory, "odp-" + Guid.NewGuid().ToString("N") + ".tmp");
+            Directory.CreateDirectory(target.DirectoryPath);
+            var actual = TestVolume.Resolve(result.TargetDirectory);
+            if (!actual.DirectoryPath.TrimEnd('\\').Equals(target.DirectoryPath.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+                throw new IOException("The test directory changed during setup.");
+            path = Path.Combine(actual.DirectoryPath, "odp-" + Guid.NewGuid().ToString("N") + ".tmp");
             var pattern = new byte[block];
             uint state = 0x87654321;
             for (int i = 0; i < pattern.Length; i++) { state ^= state << 13; state ^= state >> 17; state ^= state << 5; pattern[i] = (byte)state; }

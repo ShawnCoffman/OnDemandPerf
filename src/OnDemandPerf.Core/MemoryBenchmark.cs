@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
-using System.Numerics;
 using System.Runtime.InteropServices;
 
 namespace OnDemandPerf.Core;
@@ -20,7 +19,7 @@ public static class MemoryBenchmark
     /// <summary>Available RAM that must remain beyond the buffers, so the test does not push the PC into paging.</summary>
     internal const long HeadroomBytes = 1024L * 1024 * 1024;
     internal const long RequiredAvailableBytes = 2L * BufferBytes + HeadroomBytes;
-    public static string Profile { get; } = ProfileHash.Compute("memory-v4", BufferBytes, PassMilliseconds,
+    public static string Profile { get; } = ProfileHash.Compute("memory-v5", BufferBytes, PassMilliseconds,
         PassesPerOperation, MultiPassMilliseconds, MaxMultiWorkers, MemoryLatencyBenchmark.Profile);
 
     /// <param name="token">User cancellation only; time limits come from the budget and <paramref name="available"/>.</param>
@@ -52,7 +51,7 @@ public static class MemoryBenchmark
             }
             result.BufferBytes = size;
             source.AsSpan().Fill(0x5A);
-            destination.AsSpan().Fill(0x5A); // Commit pages outside measurement.
+            destination.AsSpan().Clear(); // Commit pages outside measurement.
             // A single worker on an efficiency core measures that core, not the memory, so steer it like the CPU test.
             using (var placement = CoreSelection.PreferFastest())
             {
@@ -62,14 +61,16 @@ public static class MemoryBenchmark
                     Perform(operation, source, destination, budget.Token);
                     for (int pass = 1; pass <= PassesPerOperation; pass++)
                     {
+                        byte fill = pass % 2 == 1 ? (byte)0xA5 : (byte)0x3C;
+                        if (operation != "Read") destination.AsSpan().Clear();
                         long bytes = 0;
                         var watch = Stopwatch.StartNew();
-                        do { Perform(operation, source, destination, budget.Token); bytes += size; placement.Sample(); }
+                        do { Perform(operation, source.AsSpan(), destination.AsSpan(), budget.Token, fill); bytes += size; placement.Sample(); }
                         while (watch.ElapsedMilliseconds < PassMilliseconds);
                         watch.Stop();
                         budget.Token.ThrowIfCancellationRequested();
                         bool verified = operation == "Read" || (operation == "Write"
-                            ? destination.AsSpan().IndexOfAnyExcept((byte)0xA5) < 0 : destination.AsSpan().SequenceEqual(source));
+                            ? destination.AsSpan().IndexOfAnyExcept(fill) < 0 : destination.AsSpan().SequenceEqual(source));
                         if (!verified) throw new InvalidDataException("RAM output verification failed.");
                         result.Passes.Add(new(operation, pass, bytes, watch.Elapsed.TotalSeconds,
                             bytes / watch.Elapsed.TotalSeconds / 1_000_000_000d, true));
@@ -131,7 +132,7 @@ public static class MemoryBenchmark
     private static void Perform(string operation, byte[] source, byte[] destination, CancellationToken token)
         => Perform(operation, source.AsSpan(), destination.AsSpan(), token);
 
-    private static void Perform(string operation, ReadOnlySpan<byte> source, Span<byte> destination, CancellationToken token)
+    internal static void Perform(string operation, ReadOnlySpan<byte> source, Span<byte> destination, CancellationToken token, byte fill = 0xA5)
     {
         const int chunk = 1024 * 1024;
         for (int offset = 0; offset < source.Length; offset += chunk)
@@ -140,14 +141,11 @@ public static class MemoryBenchmark
             var input = source.Slice(offset, Math.Min(chunk, source.Length - offset));
             var output = destination.Slice(offset, input.Length);
             if (operation == "Copy") input.CopyTo(output);
-            else if (operation == "Write") output.Fill(0xA5);
+            else if (operation == "Write") output.Fill(fill);
             else
             {
-                // Consume every byte using a vector OR reduction; result checks prevent dead-code elimination.
-                var vectors = MemoryMarshal.Cast<byte, Vector<byte>>(input);
-                var value = Vector<byte>.Zero;
-                foreach (var vector in vectors) value |= vector;
-                if (!Vector.EqualsAll(value, new Vector<byte>(0x5A))) throw new InvalidDataException("RAM read checksum failed.");
+                // Reject any mismatched byte, including cleared bits previously hidden by OR.
+                if (input.IndexOfAnyExcept((byte)0x5A) >= 0) throw new InvalidDataException("RAM read checksum failed.");
             }
         }
     }
@@ -199,6 +197,7 @@ public static class MemoryBenchmark
                 threads.Add(thread);
             }
             ready.Wait(stop.Token);
+            if (operation == "Copy") destination.AsSpan().Clear();
             start = Stopwatch.GetTimestamp();
             gate.Set();
         }

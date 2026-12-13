@@ -2,7 +2,7 @@ namespace OnDemandPerf.Core;
 
 public sealed class MemoryResult
 {
-    public string BenchmarkVersion { get; init; } = "memory-v4";
+    public string BenchmarkVersion { get; init; } = "memory-v5";
     public string ProfileHash { get; init; } = MemoryBenchmark.Profile;
     public string Status { get; set; } = "Success";
     /// <summary>Fixed at 256 MiB each since memory-v4, so results compare across machines and never fit in a CPU cache.</summary>
@@ -11,7 +11,7 @@ public sealed class MemoryResult
     /// <summary>Single-worker bandwidth only: how the thread was steered and its share of samples on the fastest core type.</summary>
     public string? CorePlacement { get; set; }
     public double? OnFastestCoresPercent { get; set; }
-    public string Method { get; init; } = "Single worker; vectorized read checksum, Span.Fill write, Span.CopyTo copy; logical payload GB/s (decimal), not total bus traffic";
+    public string Method { get; init; } = "Single worker; full byte comparison on read, Span.Fill write, Span.CopyTo copy; logical payload GB/s (decimal), not total bus traffic";
     public List<MemoryPass> Passes { get; init; } = [];
     public MemoryLatencyResult? Latency { get; set; }
     public Dictionary<string, double> VariationPercent { get; init; } = [];
